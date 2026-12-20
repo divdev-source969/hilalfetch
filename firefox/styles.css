@@ -1,0 +1,119 @@
+/* Hilal's look, ported from Glass.kt and colors.xml. */
+:root {
+  --bg-top: #0B0C0F;
+  --bg-bottom: #17191D;
+  --glow-1: #8A9099;
+  --glow-2: #6B7078;
+  --glow-3: #9AA0A8;
+  --text: #FFFFFF;
+  --muted: rgba(255, 255, 255, 0.7);
+  --error: #FF8A8A;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: linear-gradient(180deg, var(--bg-top), var(--bg-bottom)) fixed;
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Soft grey glows, same as GreyBackground(). */
+body::before, body::after {
+  content: "";
+  position: fixed;
+  width: 460px;
+  height: 460px;
+  pointer-events: none;
+  z-index: -1;
+  border-radius: 50%;
+}
+body::before {
+  top: -80px;
+  left: -160px;
+  background: radial-gradient(circle, rgba(138, 144, 153, 0.32), transparent 70%);
+}
+body::after {
+  bottom: 140px;
+  left: -120px;
+  background: radial-gradient(circle, rgba(154, 160, 168, 0.32), transparent 70%);
+}
+
+.wrap {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 16px 120px;
+}
+
+h1 { font-size: 28px; margin: 8px 0 16px; }
+h2 { font-size: 16px; margin: 0 0 10px; word-break: break-all; }
+
+/* Liquid-glass surface: translucent tint, light at the top, thin rim. */
+.glass {
+  position: relative;
+  border-radius: 24px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.153), rgba(255, 255, 255, 0.09));
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.05));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.card { display: flex; flex-direction: column; gap: 8px; }
+.stack { display: flex; flex-direction: column; }
+
+label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+
+input[type="url"], input[type="text"], input[type="password"] {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text);
+  font: inherit;
+}
+input:focus { outline: none; border-color: rgba(255, 255, 255, 0.5); }
+
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+button.pill {
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 999px;
+  padding: 10px 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.1));
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+button.pill.small { padding: 6px 12px; font-size: 13px; }
+button.pill:hover { background: rgba(255, 255, 255, 0.28); }
+
+.muted { color: var(--muted); font-size: 13px; margin: 0; }
+.error { color: var(--error); font-size: 13px; margin: 0; word-break: break-word; }
+
+.bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.bar > div {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #9AA0A8, #FFFFFF);
+}

@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Hilal Fetch",
+  "version": "1.0.0",
+  "description": "Sends Firefox downloads to aria2 running in Hilal Fetch on your phone or computer, and shows their progress.",
+  "icons": {
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": ["downloads", "storage", "cookies", "menus"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "scripts": ["rpc.js", "background.js"]
+  },
+  "action": {
+    "default_title": "Open Hilal Fetch",
+    "default_icon": "icons/icon-48.png"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "hilal-fetch@hilal.app",
+      "strict_min_version": "128.0"
+    }
+  }
+}

@@ -1,0 +1,141 @@
+name: Build Hilal Fetch
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  firefox:
+    name: Firefox extension (.xpi)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Lint the extension
+        run: npx --yes web-ext@8 lint --source-dir firefox
+
+      - name: Package HilalFetch.xpi
+        run: cd firefox && zip -r ../HilalFetch.xpi . -x "*.DS_Store"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HilalFetch-xpi
+          path: HilalFetch.xpi
+
+  android:
+    name: Android app (aria2 + APK)
+    runs-on: ubuntu-latest
+    env:
+      ZLIB_VERSION: "1.3.1"
+      OPENSSL_VERSION: "3.4.0"
+      ARIA2_VERSION: "1.37.0"
+      ANDROID_API: "30"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Install Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+          local-cache: true
+
+      - name: Build aria2c for arm64 Android
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          TRIPLE=aarch64-linux-android
+          TC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+          export PATH="$TC/bin:$PATH"
+          export CC="$TC/bin/${TRIPLE}${ANDROID_API}-clang"
+          export CXX="$TC/bin/${TRIPLE}${ANDROID_API}-clang++"
+          export AR="$TC/bin/llvm-ar"
+          export RANLIB="$TC/bin/llvm-ranlib"
+          export STRIP="$TC/bin/llvm-strip"
+          PREFIX="$HOME/deps"
+          mkdir -p "$PREFIX" "$HOME/build"
+          cd "$HOME/build"
+
+          # zlib
+          curl -fsSL "https://zlib.net/zlib-${ZLIB_VERSION}.tar.gz" | tar xz
+          (cd "zlib-${ZLIB_VERSION}" && CHOST=$TRIPLE ./configure --static --prefix="$PREFIX" && make -j"$(nproc)" && make install)
+
+          # OpenSSL (TLS for HTTPS downloads)
+          curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" | tar xz
+          (cd "openssl-${OPENSSL_VERSION}" && ./Configure android-arm64 -D__ANDROID_API__=${ANDROID_API} no-shared no-tests --prefix="$PREFIX" --openssldir="$PREFIX/ssl" && make -j"$(nproc)" build_libs && make install_dev)
+
+          # aria2
+          curl -fsSL "https://github.com/aria2/aria2/releases/download/release-${ARIA2_VERSION}/aria2-${ARIA2_VERSION}.tar.gz" | tar xz
+          cd "aria2-${ARIA2_VERSION}"
+          ./configure --host=$TRIPLE --prefix="$PREFIX" \
+            --with-openssl --with-libz \
+            --without-gnutls --without-libnettle --without-libgcrypt --without-libxml2 \
+            --without-libexpat --without-libcares --without-sqlite3 --without-jemalloc \
+            --without-libssh2 --disable-nls --disable-shared \
+            CPPFLAGS="-I$PREFIX/include" \
+            LDFLAGS="-static-libstdc++ -L$PREFIX/lib" \
+            LIBS="-lssl -lcrypto -lz"
+          make -j"$(nproc)"
+          "$STRIP" src/aria2c
+
+          # Ship it as libaria2c.so so Android installs it as an executable.
+          mkdir -p "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a"
+          cp src/aria2c "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a/libaria2c.so"
+          file "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a/libaria2c.so"
+
+      - name: Fetch CA bundle (aria2 needs it for HTTPS)
+        run: |
+          mkdir -p android/app/src/main/assets
+          curl -fsSL -o android/app/src/main/assets/cacert.pem https://curl.se/ca/cacert.pem
+
+      - name: Check the Gradle project
+        working-directory: android
+        run: gradle --no-daemon tasks --all > /dev/null
+
+      - name: Build release APK
+        working-directory: android
+        run: gradle --no-daemon assembleRelease
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk HilalFetch.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HilalFetch-apk
+          path: HilalFetch.apk
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [firefox, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            HilalFetch.apk
+            HilalFetch.xpi

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hilal Fetch settings</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="wrap">
+    <h1>Hilal Fetch</h1>
+    <section class="glass card">
+      <label>RPC address
+        <input id="rpcUrl" type="url" placeholder="http://192.168.1.10:6800/jsonrpc">
+      </label>
+      <label>Secret
+        <input id="secret" type="password" autocomplete="off">
+      </label>
+      <label class="check"><input id="enabled" type="checkbox"> Send Firefox downloads to Hilal Fetch</label>
+      <label class="check"><input id="keepInFirefoxList" type="checkbox"> Keep a canceled entry in Firefox's Downloads list</label>
+      <button id="save" class="pill">Save</button>
+      <p id="status" class="muted"></p>
+    </section>
+  </main>
+  <script src="rpc.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

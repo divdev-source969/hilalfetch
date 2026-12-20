@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hilal Fetch downloads</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="wrap">
+    <h1>Downloads</h1>
+    <section class="glass card">
+      <form id="add" class="row">
+        <input id="url" type="url" placeholder="Paste a link" required>
+        <button class="pill" type="submit">Download</button>
+      </form>
+      <p id="status" class="muted"></p>
+    </section>
+    <div id="list" class="stack"></div>
+  </main>
+  <script src="rpc.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>
