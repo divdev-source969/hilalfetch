@@ -76,8 +76,9 @@ jobs:
           cd "$HOME/build"
 
           # The NDK wrappers call plain "clang"; this NDK ships only versioned binaries (clang-NN).
+          # clang picks C++ mode from the name it is run as, so clang++ can point at the same binary.
+          target="$(basename "$(ls "$TC/bin/clang"-[0-9]* | head -1)")"
           for n in clang clang++; do
-            target="$(basename "$(ls "$TC/bin/$n"-[0-9]* | head -1)")"
             ln -sf "$target" "$TC/bin/$n"
             echo "linked $n -> $target"
           done
