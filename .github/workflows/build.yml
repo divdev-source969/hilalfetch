@@ -77,7 +77,7 @@ jobs:
           cd "$HOME/build"
 
           # zlib
-          curl -fsSL "https://zlib.net/zlib-${ZLIB_VERSION}.tar.gz" | tar xz
+          curl -fsSL --retry 3 "https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz" | tar xz
           (cd "zlib-${ZLIB_VERSION}" && CHOST=$TRIPLE ./configure --static --prefix="$PREFIX" && make -j"$(nproc)" && make install)
 
           # OpenSSL (TLS for HTTPS downloads)
