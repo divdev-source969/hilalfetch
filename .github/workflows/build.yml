@@ -97,6 +97,11 @@ jobs:
           curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" | tar xz
           (cd "openssl-${OPENSSL_VERSION}" && ./Configure linux-aarch64 CC="$CC" AR="$AR" RANLIB="$RANLIB" no-shared no-tests --prefix="$PREFIX" --openssldir="$PREFIX/ssl" && make -j"$(nproc)" build_libs && make install_dev)
 
+          # Quick check: can the NDK compiler link a program at all?
+          echo "NDK bin: $(ls "$TC/bin" | tr '\n' ' ')"
+          printf 'int main(void){return 0;}\n' > "$HOME/build/t.c"
+          "$CC" "$HOME/build/t.c" -o "$HOME/build/t" && file "$HOME/build/t"
+
           # aria2
           curl -fsSL "https://github.com/aria2/aria2/releases/download/release-${ARIA2_VERSION}/aria2-${ARIA2_VERSION}.tar.gz" | tar xz
           cd "aria2-${ARIA2_VERSION}"
