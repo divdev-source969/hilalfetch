@@ -77,11 +77,9 @@ jobs:
 
           # The NDK wrappers call plain "clang"; this NDK ships only versioned binaries (clang-NN).
           for n in clang clang++; do
-            if [ ! -e "$TC/bin/$n" ]; then
-              target="$(basename "$(ls "$TC/bin/$n"-[0-9]* | head -1)")"
-              ln -s "$target" "$TC/bin/$n"
-              echo "linked $n -> $target"
-            fi
+            target="$(basename "$(ls "$TC/bin/$n"-[0-9]* | head -1)")"
+            ln -sf "$target" "$TC/bin/$n"
+            echo "linked $n -> $target"
           done
 
 
