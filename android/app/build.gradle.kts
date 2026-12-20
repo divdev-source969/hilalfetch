@@ -43,8 +43,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Multi-connection, resumable downloads.
-    implementation("com.mindorks.android:prdownloader:0.6.0")
-    // Small HTTP server for the Firefox extension.
+    // Small HTTP server for the Firefox extension (multi-connection downloads are built in).
     implementation("org.nanohttpd:nanohttpd:2.3.1")
 }

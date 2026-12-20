@@ -2,14 +2,22 @@ package app.hilal.fetch
 
 import android.content.Context
 import android.net.Uri
-import com.downloader.Error as DlError
-import com.downloader.OnDownloadListener
-import com.downloader.PRDownloader
-import com.downloader.PRDownloaderConfig
+import android.os.Environment
 import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.max
+import kotlin.math.min
 
 enum class State { RUNNING, PAUSED, DONE, FAILED, CANCELED }
 
@@ -23,100 +31,297 @@ data class Item(
     val error: String = "",
 )
 
-/** Multi-connection, resumable downloads (PRDownloader). Keeps a live list for the UI and the API. */
+/**
+ * Downloads files over several HTTP connections at once (byte ranges), and resumes paused or failed
+ * downloads from where they stopped. Servers without range support get one connection.
+ */
 object DownloadEngine {
-    private var ready = false
-    private val map = LinkedHashMap<Int, Item>()
+    private const val MAX_CONNECTIONS = 8
+    private const val MIN_SEGMENT = 1L shl 20 // 1 MB per connection at least
+    private const val MAX_FAILURES = 5
+
+    private val jobs = LinkedHashMap<Int, Job>()
+    private val nextId = AtomicInteger(1)
+    private val pool = Executors.newCachedThreadPool { r -> Thread(r).apply { isDaemon = true } }
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     val items: StateFlow<List<Item>> = _items.asStateFlow()
+    private lateinit var dir: File
+    private var started = false
 
     @Synchronized
     fun init(ctx: Context) {
-        if (ready) return
-        PRDownloader.initialize(
-            ctx.applicationContext,
-            PRDownloaderConfig.newBuilder()
-                .setDatabaseEnabled(true)
-                .setConnectTimeout(30_000)
-                .setReadTimeout(30_000)
-                .build(),
-        )
-        ready = true
+        if (started) return
+        started = true
+        dir = (ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: File(ctx.filesDir, "downloads"))
+            .apply { mkdirs() }
+        // The UI reads snapshots; refresh them twice a second instead of on every write.
+        Executors.newSingleThreadScheduledExecutor { r -> Thread(r).apply { isDaemon = true } }
+            .scheduleAtFixedRate({ publish() }, 0, 500, TimeUnit.MILLISECONDS)
     }
 
-    fun downloadsDir(ctx: Context): File =
-        (ctx.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: File(ctx.filesDir, "downloads"))
-            .apply { mkdirs() }
+    fun downloadsDir(ctx: Context): File {
+        init(ctx)
+        return dir
+    }
 
     fun add(ctx: Context, url: String, referer: String? = null, cookie: String? = null): Int {
         init(ctx)
-        val dir = downloadsDir(ctx)
-        val name = uniqueName(dir, fileNameFrom(url))
-        val request = PRDownloader.download(url, dir.absolutePath, name)
-        referer?.takeIf { it.isNotBlank() }?.let { request.setHeader("Referer", it) }
-        cookie?.takeIf { it.isNotBlank() }?.let { request.setHeader("Cookie", it) }
-
-        var id = 0
-        id = request.build()
-            .setOnProgressListener { p ->
-                update(id) { it.copy(state = State.RUNNING, done = p.currentBytes, total = p.totalBytes) }
-            }
-            .start(object : OnDownloadListener {
-                override fun onDownloadComplete() = update(id) { it.copy(state = State.DONE, done = it.total) }
-
-                override fun onError(error: DlError?) = update(id) {
-                    if (it.state == State.PAUSED || it.state == State.CANCELED) it
-                    else it.copy(state = State.FAILED, error = error?.serverErrorMessage ?: "Download failed")
-                }
-            })
-
-        synchronized(map) { map[id] = Item(id, name, url, State.RUNNING, 0, 0) }
+        val id = nextId.getAndIncrement()
+        val name = uniqueName(fileNameFrom(url))
+        val job = Job(
+            id, url, name, File(dir, name),
+            referer?.takeIf { it.isNotBlank() },
+            cookie?.takeIf { it.isNotBlank() },
+        )
+        synchronized(jobs) { jobs[id] = job }
+        if (job.started.compareAndSet(false, true)) pool.execute { startJob(job) }
         publish()
         return id
     }
 
     fun pause(id: Int) {
-        PRDownloader.pause(id)
-        update(id) { it.copy(state = State.PAUSED) }
+        find(id)?.let { if (it.state == State.RUNNING) it.state = State.PAUSED }
+        publish()
     }
 
     fun resume(id: Int) {
-        PRDownloader.resume(id)
-        update(id) { it.copy(state = State.RUNNING, error = "") }
+        val job = find(id) ?: return
+        if (job.state != State.PAUSED && job.state != State.FAILED) return
+        job.error = ""
+        job.state = State.RUNNING
+        if (job.segments.isEmpty()) job.started.set(false)
+        if (job.started.compareAndSet(false, true)) {
+            pool.execute { startJob(job) }
+        } else {
+            pool.execute { launch(job) }
+        }
+        publish()
     }
 
     fun cancel(id: Int) {
-        PRDownloader.cancel(id)
-        update(id) { it.copy(state = State.CANCELED) }
+        find(id)?.let {
+            it.state = State.CANCELED
+            it.file.delete()
+        }
+        publish()
     }
 
     fun remove(id: Int) {
-        PRDownloader.cancel(id)
-        synchronized(map) { map.remove(id) }
+        cancel(id)
+        synchronized(jobs) { jobs.remove(id) }
         publish()
     }
 
-    private fun update(id: Int, transform: (Item) -> Item) {
-        synchronized(map) { map[id]?.let { map[id] = transform(it) } }
-        publish()
-    }
+    private fun find(id: Int): Job? = synchronized(jobs) { jobs[id] }
 
     private fun publish() {
-        _items.value = synchronized(map) { map.values.toList().asReversed() }
+        _items.value = synchronized(jobs) { jobs.values.map { it.toItem() }.asReversed() }
     }
+
+    // ---- planning ----
+
+    private fun startJob(job: Job) {
+        try {
+            probe(job)
+            plan(job)
+        } catch (e: Exception) {
+            job.error = e.message ?: "Could not reach the server"
+            job.state = State.FAILED
+            return
+        }
+        if (job.state == State.RUNNING) launch(job)
+    }
+
+    /** Asks for the first byte to learn the file size and whether the server supports ranges. */
+    private fun probe(job: Job) {
+        val conn = open(job, "bytes=0-0")
+        try {
+            when (val code = conn.responseCode) {
+                206 -> {
+                    job.ranged = true
+                    job.total = conn.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                }
+                in 200..299 -> {
+                    job.ranged = false
+                    job.total = conn.contentLengthLong
+                }
+                else -> throw IOException("Server replied HTTP $code")
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun plan(job: Job) {
+        job.segments = if (job.ranged && job.total > 0) {
+            val n = max(1, min(MAX_CONNECTIONS.toLong(), job.total / MIN_SEGMENT).toInt())
+            val size = job.total / n
+            (0 until n).map { i ->
+                val s = i * size
+                val e = if (i == n - 1) job.total - 1 else s + size - 1
+                Segment(s, e)
+            }
+        } else {
+            listOf(Segment(0L, if (job.total > 0) job.total - 1 else -1L))
+        }
+    }
+
+    // ---- transfer ----
+
+    private fun launch(job: Job) {
+        for (seg in job.segments) {
+            if (seg.finished || complete(seg)) {
+                seg.finished = true
+                continue
+            }
+            val gen = seg.gen.incrementAndGet()
+            job.active.incrementAndGet()
+            pool.execute {
+                try {
+                    worker(job, seg, gen)
+                } finally {
+                    if (job.active.decrementAndGet() == 0) settle(job)
+                }
+            }
+        }
+        if (job.active.get() == 0) settle(job)
+    }
+
+    private fun worker(job: Job, seg: Segment, gen: Int) {
+        var failures = 0
+        while (job.state == State.RUNNING && seg.gen.get() == gen && !complete(seg)) {
+            val before = seg.pos.get()
+            try {
+                transfer(job, seg, gen)
+            } catch (e: IOException) {
+                job.error = e.message ?: "Connection lost"
+                failures++
+                if (failures >= MAX_FAILURES) {
+                    if (job.state == State.RUNNING) job.state = State.FAILED
+                    return
+                }
+                Thread.sleep(1000L * failures)
+                continue
+            }
+            if (seg.end < 0) {
+                // Unknown length: the server closed the stream, so this segment is finished.
+                seg.finished = true
+                return
+            }
+            if (seg.pos.get() == before) failures++ else failures = 0
+            if (failures >= MAX_FAILURES) {
+                job.error = "Server stopped sending data"
+                if (job.state == State.RUNNING) job.state = State.FAILED
+                return
+            }
+        }
+        if (complete(seg)) seg.finished = true
+    }
+
+    private fun transfer(job: Job, seg: Segment, gen: Int) {
+        // A plain stream always starts at byte 0, so the write position has to start there too.
+        if (!job.ranged) seg.pos.set(seg.start)
+        val from = seg.pos.get()
+        val range = if (job.ranged) "bytes=$from-${if (seg.end >= 0) seg.end else ""}" else null
+
+        val conn = open(job, range)
+        try {
+            val code = conn.responseCode
+            if (job.ranged && code != 206) throw IOException("Server ignored the range request (HTTP $code)")
+            if (!job.ranged && code !in 200..299) throw IOException("Server replied HTTP $code")
+            conn.inputStream.use { input ->
+                RandomAccessFile(job.file, "rw").use { raf ->
+                    val buf = ByteArray(64 * 1024)
+                    while (job.state == State.RUNNING && seg.gen.get() == gen) {
+                        val p = seg.pos.get()
+                        if (seg.end >= 0 && p > seg.end) return
+                        val want = if (seg.end >= 0) min(buf.size.toLong(), seg.end - p + 1).toInt() else buf.size
+                        val n = input.read(buf, 0, want)
+                        if (n < 0) return
+                        raf.seek(p)
+                        raf.write(buf, 0, n)
+                        seg.pos.addAndGet(n.toLong())
+                    }
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun settle(job: Job) {
+        if (job.state != State.RUNNING) return
+        if (job.segments.all { complete(it) }) {
+            if (job.total <= 0) job.total = job.done()
+            job.state = State.DONE
+        } else if (job.error.isNotBlank()) {
+            job.state = State.FAILED
+        }
+    }
+
+    private fun complete(seg: Segment): Boolean =
+        seg.finished || (seg.end >= 0 && seg.pos.get() > seg.end)
+
+    private fun open(job: Job, range: String?): HttpURLConnection =
+        (URL(job.url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 30_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android) HilalFetch/2.0")
+            job.referer?.let { setRequestProperty("Referer", it) }
+            job.cookie?.let { setRequestProperty("Cookie", it) }
+            if (range != null) setRequestProperty("Range", range)
+        }
+
+    // ---- names ----
 
     private fun fileNameFrom(url: String): String {
         val raw = Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "download"
         return raw.replace(Regex("[\\\\/:*?\"<>|]"), "_")
     }
 
-    private fun uniqueName(dir: File, name: String): String {
-        if (!File(dir, name).exists()) return name
-        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
-        val stem = name.substring(0, dot)
-        val ext = name.substring(dot)
+    private fun uniqueName(raw: String): String {
+        fun taken(n: String): Boolean =
+            File(dir, n).exists() || synchronized(jobs) { jobs.values.any { it.name == n } }
+
+        if (!taken(raw)) return raw
+        val dot = raw.lastIndexOf('.').takeIf { it > 0 } ?: raw.length
+        val stem = raw.substring(0, dot)
+        val ext = raw.substring(dot)
         var i = 1
-        while (File(dir, "$stem ($i)$ext").exists()) i++
+        while (taken("$stem ($i)$ext")) i++
         return "$stem ($i)$ext"
+    }
+
+    // ---- state ----
+
+    private class Segment(val start: Long, val end: Long) {
+        val pos = AtomicLong(start)
+        val gen = AtomicInteger(0)
+        @Volatile var finished = false
+    }
+
+    private class Job(
+        val id: Int,
+        val url: String,
+        val name: String,
+        val file: File,
+        val referer: String?,
+        val cookie: String?,
+    ) {
+        @Volatile var state = State.RUNNING
+        @Volatile var total = -1L
+        @Volatile var ranged = false
+        @Volatile var error = ""
+        @Volatile var segments: List<Segment> = emptyList()
+        val started = AtomicBoolean(false)
+        val active = AtomicInteger(0)
+
+        fun done(): Long = segments.sumOf { it.pos.get() - it.start }
+
+        fun toItem(): Item {
+            val d = done()
+            return Item(id, name, url, state, d, if (total > 0) total else d, error)
+        }
     }
 }
