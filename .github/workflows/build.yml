@@ -36,7 +36,6 @@ jobs:
     name: Android app (aria2 + APK)
     runs-on: ubuntu-latest
     env:
-      ZLIB_VERSION: "1.3.1"
       OPENSSL_VERSION: "3.4.0"
       ARIA2_VERSION: "1.37.0"
       ANDROID_API: "30"
@@ -76,10 +75,6 @@ jobs:
           mkdir -p "$PREFIX" "$HOME/build"
           cd "$HOME/build"
 
-          # zlib
-          curl -fsSL --retry 3 "https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz" | tar xz
-          (cd "zlib-${ZLIB_VERSION}" && CHOST=$TRIPLE ./configure --static --prefix="$PREFIX" && make -j"$(nproc)" && make install)
-
           # OpenSSL (TLS for HTTPS downloads)
           curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" | tar xz
           (cd "openssl-${OPENSSL_VERSION}" && ./Configure android-arm64 -D__ANDROID_API__=${ANDROID_API} no-shared no-tests --prefix="$PREFIX" --openssldir="$PREFIX/ssl" && make -j"$(nproc)" build_libs && make install_dev)
@@ -88,13 +83,13 @@ jobs:
           curl -fsSL "https://github.com/aria2/aria2/releases/download/release-${ARIA2_VERSION}/aria2-${ARIA2_VERSION}.tar.gz" | tar xz
           cd "aria2-${ARIA2_VERSION}"
           ./configure --host=$TRIPLE --prefix="$PREFIX" \
-            --with-openssl --with-libz \
+            --with-openssl --without-libz \
             --without-gnutls --without-libnettle --without-libgcrypt --without-libxml2 \
             --without-libexpat --without-libcares --without-sqlite3 --without-jemalloc \
             --without-libssh2 --disable-nls --disable-shared \
             CPPFLAGS="-I$PREFIX/include" \
             LDFLAGS="-static-libstdc++ -L$PREFIX/lib" \
-            LIBS="-lssl -lcrypto -lz"
+            LIBS="-lssl -lcrypto"
           make -j"$(nproc)"
           "$STRIP" src/aria2c
 
