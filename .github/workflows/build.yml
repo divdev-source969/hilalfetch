@@ -72,8 +72,15 @@ jobs:
           export RANLIB="$TC/bin/llvm-ranlib"
           export STRIP="$TC/bin/llvm-strip"
           PREFIX="$HOME/deps"
-          mkdir -p "$PREFIX" "$HOME/build"
+          mkdir -p "$PREFIX" "$HOME/build" "$HOME/wrap"
           cd "$HOME/build"
+
+          # OpenSSL looks for aarch64-linux-android-gcc, which the NDK does not ship. Wrap the NDK clang under that name.
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$CC" > "$HOME/wrap/aarch64-linux-android-gcc"
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$CXX" > "$HOME/wrap/aarch64-linux-android-g++"
+          chmod +x "$HOME/wrap/aarch64-linux-android-gcc" "$HOME/wrap/aarch64-linux-android-g++"
+          export PATH="$HOME/wrap:$PATH"
+          export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
 
           # OpenSSL (TLS for HTTPS downloads)
           curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" | tar xz
