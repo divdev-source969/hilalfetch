@@ -106,7 +106,7 @@ jobs:
             --without-libexpat --without-libcares --without-sqlite3 --without-jemalloc \
             --without-libssh2 --disable-nls --disable-shared \
             CPPFLAGS="-I$PREFIX/include" \
-            LDFLAGS="-L$PREFIX/lib"
+            LDFLAGS="-L$PREFIX/lib" || { echo "::group::config.log"; tail -n 150 config.log; echo "::endgroup::"; exit 1; }
           # Link the C++ runtime in statically and add OpenSSL at link time only, so configure's test programs stay simple.
           make -j"$(nproc)" LDFLAGS="-static-libstdc++ -L$PREFIX/lib" LIBS="-lssl -lcrypto"
           "$STRIP" src/aria2c
