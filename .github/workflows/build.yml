@@ -72,19 +72,19 @@ jobs:
           export RANLIB="$TC/bin/llvm-ranlib"
           export STRIP="$TC/bin/llvm-strip"
           PREFIX="$HOME/deps"
-          mkdir -p "$PREFIX" "$HOME/build" "$HOME/wrap"
+          mkdir -p "$PREFIX" "$HOME/build"
           cd "$HOME/build"
 
-          # OpenSSL looks for aarch64-linux-android-gcc, which the NDK does not ship. Wrap the NDK clang under that name.
-          printf '#!/bin/sh\nexec "%s" "$@"\n' "$CC" > "$HOME/wrap/aarch64-linux-android-gcc"
-          printf '#!/bin/sh\nexec "%s" "$@"\n' "$CXX" > "$HOME/wrap/aarch64-linux-android-g++"
-          chmod +x "$HOME/wrap/aarch64-linux-android-gcc" "$HOME/wrap/aarch64-linux-android-g++"
-          export PATH="$HOME/wrap:$PATH"
+          # OpenSSL's Android config looks for an "aarch64-linux-android-clang" inside the NDK bin directory.
+          # Add a small wrapper there that calls the versioned NDK clang.
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$CC" > "$TC/bin/aarch64-linux-android-clang"
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$CXX" > "$TC/bin/aarch64-linux-android-clang++"
+          chmod +x "$TC/bin/aarch64-linux-android-clang" "$TC/bin/aarch64-linux-android-clang++"
           export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
 
           # OpenSSL (TLS for HTTPS downloads)
           curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" | tar xz
-          (cd "openssl-${OPENSSL_VERSION}" && ./Configure android-arm64 -D__ANDROID_API__=${ANDROID_API} no-shared no-tests --prefix="$PREFIX" --openssldir="$PREFIX/ssl" && make -j"$(nproc)" build_libs && make install_dev)
+          (cd "openssl-${OPENSSL_VERSION}" && env -u CC -u CXX -u AR -u RANLIB -u STRIP ./Configure android-arm64 -D__ANDROID_API__=${ANDROID_API} no-shared no-tests --prefix="$PREFIX" --openssldir="$PREFIX/ssl" && make -j"$(nproc)" build_libs && make install_dev)
 
           # aria2
           curl -fsSL "https://github.com/aria2/aria2/releases/download/release-${ARIA2_VERSION}/aria2-${ARIA2_VERSION}.tar.gz" | tar xz
