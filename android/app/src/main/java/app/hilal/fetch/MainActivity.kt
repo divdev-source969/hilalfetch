@@ -27,12 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DownloadEngine.init(applicationContext)
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -43,19 +43,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun FetchApp(vm: FetchVM = viewModel()) {
+fun FetchApp() {
     // Keep the layout left-to-right, the same as Hilal.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(Modifier.fillMaxSize()) {
             GreyBackground()
-            MainShell(vm)
+            MainShell()
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MainShell(vm: FetchVM) {
+private fun MainShell() {
     val pager = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     val tabs = listOf("⬇️" to "Downloads", "⚙️" to "Settings")
@@ -73,8 +73,8 @@ private fun MainShell(vm: FetchVM) {
     ) {
         HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
             when (page) {
-                0 -> DownloadsScreen(vm)
-                else -> SettingsScreen(vm)
+                0 -> DownloadsScreen()
+                else -> SettingsScreen()
             }
         }
         GlassTabBar(

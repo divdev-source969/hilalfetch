@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -18,31 +19,26 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 
 private val White70 = Color.White.copy(alpha = 0.7f)
 
 @Composable
-fun DownloadsScreen(vm: FetchVM) {
+fun DownloadsScreen() {
+    val ctx = LocalContext.current
+    val downloads by DownloadEngine.items.collectAsState()
+    val running by FetchService.running.collectAsState()
     var url by remember { mutableStateOf("") }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            vm.refresh()
-            delay(1000)
-        }
-    }
+    var message by remember { mutableStateOf("") }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -65,57 +61,68 @@ fun DownloadsScreen(vm: FetchVM) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Button(
-                    onClick = { vm.add(url); url = "" },
+                    onClick = {
+                        DownloadEngine.add(ctx, url.trim())
+                        message = "Started"
+                        url = ""
+                    },
                     enabled = url.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Download") }
-                if (vm.message.isNotBlank()) Text(vm.message, color = White70, fontSize = 12.sp)
+                if (message.isNotBlank()) Text(message, color = White70, fontSize = 12.sp)
             }
         }
-        if (!vm.running) {
+        if (downloads.isEmpty()) {
+            item { Text("No downloads yet.", color = White70, modifier = Modifier.padding(horizontal = 4.dp)) }
+        }
+        if (!running) {
             item {
                 Text(
-                    "Engine is stopped. Start it in Settings.",
+                    "The server is off, so Firefox cannot send downloads. Start it in Settings.",
                     color = White70,
+                    fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
         }
-        if (vm.running && vm.tasks.isEmpty()) {
-            item { Text("No downloads yet.", color = White70, modifier = Modifier.padding(horizontal = 4.dp)) }
-        }
-        items(vm.tasks, key = { it.gid }) { task -> TaskCard(task, vm) }
+        items(downloads, key = { it.id }) { item -> DownloadCard(item) }
     }
 }
 
 @Composable
-private fun TaskCard(t: Task, vm: FetchVM) {
+private fun DownloadCard(item: Item) {
+    val progress = if (item.total > 0) item.done.toFloat() / item.total else 0f
     Column(
         Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(t.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
-        LinearProgressIndicator(progress = { t.progress }, modifier = Modifier.fillMaxWidth())
+        Text(item.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
+        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
         Text(
-            "${t.status} · ${formatBytes(t.done)} / ${formatBytes(t.total)} · ${formatBytes(t.speed)}/s",
+            "${item.state.name.lowercase()} · ${formatBytes(item.done)} / ${formatBytes(item.total)}",
             color = White70,
             fontSize = 12.sp,
         )
-        if (t.error.isNotBlank()) Text(t.error, color = Color(0xFFFF8A8A), fontSize = 12.sp)
+        if (item.error.isNotBlank()) Text(item.error, color = Color(0xFFFF8A8A), fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            when (t.status) {
-                "active", "waiting" -> OutlinedButton(onClick = { vm.pause(t.gid) }) { Text("Pause") }
-                "paused" -> OutlinedButton(onClick = { vm.resume(t.gid) }) { Text("Resume") }
+            when (item.state) {
+                State.RUNNING -> OutlinedButton(onClick = { DownloadEngine.pause(item.id) }) { Text("Pause") }
+                State.PAUSED, State.FAILED, State.CANCELED ->
+                    OutlinedButton(onClick = { DownloadEngine.resume(item.id) }) { Text("Resume") }
+                State.DONE -> {}
             }
-            TextButton(onClick = { vm.remove(t.gid) }) { Text("Remove") }
+            TextButton(onClick = { DownloadEngine.remove(item.id) }) { Text("Remove") }
         }
     }
 }
 
 @Composable
-fun SettingsScreen(vm: FetchVM) {
+fun SettingsScreen() {
     val ctx = LocalContext.current
-    val address = remember { "http://${Aria2Engine.lanAddress()}:${Aria2Engine.PORT}/jsonrpc" }
+    val running by FetchService.running.collectAsState()
+    var secret by remember { mutableStateOf(Prefs.secret(ctx)) }
+    var message by remember { mutableStateOf("") }
+    val address = remember { "http://${Prefs.lanAddress()}:$SERVER_PORT" }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -130,11 +137,12 @@ fun SettingsScreen(vm: FetchVM) {
                 Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Engine: ${if (vm.running) "running" else "stopped"}", color = Color.White)
+                Text("Server: ${if (running) "running" else "stopped"}", color = Color.White)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { FetchService.start(ctx); vm.message = "Starting…" }) { Text("Start") }
-                    OutlinedButton(onClick = { FetchService.stop(ctx) }) { Text("Stop") }
+                    Button(onClick = { FetchService.start(ctx); message = "Starting…" }) { Text("Start") }
+                    OutlinedButton(onClick = { FetchService.stop(ctx); message = "Stopped" }) { Text("Stop") }
                 }
+                if (message.isNotBlank()) Text(message, color = White70, fontSize = 12.sp)
             }
         }
         item {
@@ -144,19 +152,23 @@ fun SettingsScreen(vm: FetchVM) {
             ) {
                 Text("Firefox extension", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 Text("Enter these in the extension's settings:", color = White70, fontSize = 12.sp)
-                SelectionContainer { Text("RPC address: $address", color = Color.White) }
-                SelectionContainer { Text("Secret: ${vm.secret}", color = Color.White) }
-                OutlinedButton(onClick = { vm.regenerateSecret() }) { Text("New secret") }
+                SelectionContainer { Text("Server address: $address", color = Color.White) }
+                SelectionContainer { Text("Secret: $secret", color = Color.White) }
+                OutlinedButton(onClick = {
+                    secret = Prefs.regenerate(ctx)
+                    FetchService.stop(ctx)
+                    message = "New secret saved. Copy it into Firefox, then start the server again."
+                }) { Text("New secret") }
             }
         }
     }
 }
 
 private fun formatBytes(b: Long): String {
+    if (b <= 0) return "—"
     val units = listOf("B", "KB", "MB", "GB")
     var v = b.toDouble()
     var i = 0
     while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }
     return if (i == 0) "$b B" else "%.1f %s".format(v, units[i])
 }
-

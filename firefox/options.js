@@ -1,4 +1,4 @@
-const ids = ["rpcUrl", "secret", "enabled", "keepInFirefoxList"];
+const ids = ["serverUrl", "secret", "enabled", "keepInFirefoxList"];
 
 async function load() {
   const s = await getSettings();

@@ -9,8 +9,11 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-/** Keeps aria2 alive in the background with a persistent notification. */
+/** Keeps the download server and downloads alive in the background, with a persistent notification. */
 class FetchService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -21,12 +24,18 @@ class FetchService : Service() {
         }
         createChannel()
         startForeground(NOTIF_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        Aria2Engine.start(this, Prefs.secret(this))
+        DownloadEngine.init(this)
+        if (server == null) {
+            server = LocalServer(this, Prefs.secret(this)).also { it.start(5000, false) }
+            _running.value = true
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
-        Aria2Engine.stop()
+        server?.stop()
+        server = null
+        _running.value = false
         super.onDestroy()
     }
 
@@ -34,7 +43,7 @@ class FetchService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Hilal Fetch engine", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "Hilal Fetch server", NotificationManager.IMPORTANCE_LOW)
             )
         }
     }
@@ -43,14 +52,18 @@ class FetchService : Service() {
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Hilal Fetch")
-            .setContentText("Downloads engine is running on port ${Aria2Engine.PORT}")
+            .setContentText("Accepting downloads from Firefox on port $SERVER_PORT")
             .setOngoing(true)
             .build()
 
     companion object {
         const val ACTION_STOP = "app.hilal.fetch.STOP"
-        private const val CHANNEL_ID = "hilal_fetch_engine"
+        private const val CHANNEL_ID = "hilal_fetch_server"
         private const val NOTIF_ID = 1
+
+        private var server: LocalServer? = null
+        private val _running = MutableStateFlow(false)
+        val running: StateFlow<Boolean> = _running.asStateFlow()
 
         fun start(ctx: Context) = androidx.core.content.ContextCompat.startForegroundService(
             ctx, Intent(ctx, FetchService::class.java)

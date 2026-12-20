@@ -33,12 +33,8 @@ jobs:
           path: HilalFetch.xpi
 
   android:
-    name: Android app (aria2 + APK)
+    name: Android app (APK)
     runs-on: ubuntu-latest
-    env:
-      OPENSSL_VERSION: "3.4.0"
-      ARIA2_VERSION: "1.37.0"
-      ANDROID_API: "30"
     steps:
       - uses: actions/checkout@v4
 
@@ -50,85 +46,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-
-      - name: Install Android NDK
-        id: ndk
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r26d
-          local-cache: true
-
-      - name: Build aria2c for arm64 Android
-        env:
-          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
-        run: |
-          set -euo pipefail
-          TRIPLE=aarch64-linux-android
-          TC="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
-          export PATH="$TC/bin:$PATH"
-          export CC="$TC/bin/${TRIPLE}${ANDROID_API}-clang"
-          export CXX="$TC/bin/${TRIPLE}${ANDROID_API}-clang++"
-          export AR="$TC/bin/llvm-ar"
-          export RANLIB="$TC/bin/llvm-ranlib"
-          export STRIP="$TC/bin/llvm-strip"
-          PREFIX="$HOME/deps"
-          mkdir -p "$PREFIX" "$HOME/build"
-          cd "$HOME/build"
-
-          # The NDK wrappers call plain "clang"; this NDK ships only versioned binaries (clang-NN).
-          # clang picks C++ mode from the name it is run as, so clang++ can point at the same binary.
-          target="$(basename "$(ls "$TC/bin/clang"-[0-9]* | head -1)")"
-          for n in clang clang++; do
-            ln -sf "$target" "$TC/bin/$n"
-            echo "linked $n -> $target"
-          done
-
-          # This NDK has no llvm-ranlib; llvm-ar does the same job when run under that name.
-          if [ ! -x "$TC/bin/llvm-ranlib" ]; then
-            ln -sf llvm-ar "$TC/bin/llvm-ranlib"
-          fi
-          # Stripping is optional; without llvm-strip, skip it.
-          if [ ! -x "$TC/bin/llvm-strip" ]; then
-            export STRIP=true
-          fi
-
-
-          # OpenSSL (TLS for HTTPS downloads)
-          curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" | tar xz
-          (cd "openssl-${OPENSSL_VERSION}" && ./Configure linux-aarch64 CC="$CC" AR="$AR" RANLIB="$RANLIB" no-shared no-tests --prefix="$PREFIX" --openssldir="$PREFIX/ssl" && make -j"$(nproc)" build_libs && make install_dev)
-
-          # Quick check: can the NDK compiler link a program at all?
-          echo "NDK bin: $(ls "$TC/bin" | tr '\n' ' ')"
-          printf 'int main(void){return 0;}\n' > "$HOME/build/t.c"
-          "$CC" "$HOME/build/t.c" -o "$HOME/build/t" && file "$HOME/build/t"
-
-          # aria2
-          curl -fsSL "https://github.com/aria2/aria2/releases/download/release-${ARIA2_VERSION}/aria2-${ARIA2_VERSION}.tar.gz" | tar xz
-          cd "aria2-${ARIA2_VERSION}"
-          ./configure --host=$TRIPLE --prefix="$PREFIX" \
-            --with-openssl --without-libz \
-            --without-gnutls --without-libnettle --without-libgcrypt --without-libxml2 \
-            --without-libexpat --without-libcares --without-sqlite3 --without-jemalloc \
-            --without-libssh2 --disable-nls --disable-shared \
-            CPPFLAGS="-I$PREFIX/include" \
-            LDFLAGS="-L$PREFIX/lib" || { echo "::group::config.log"; tail -n 150 config.log; echo "::endgroup::"; exit 1; }
-          # Link the C++ runtime in statically and add OpenSSL at link time only, so configure's test programs stay simple.
-          make -j"$(nproc)" LDFLAGS="-static-libstdc++ -L$PREFIX/lib" LIBS="-lssl -lcrypto"
-          "$STRIP" src/aria2c
-
-          # Ship it as libaria2c.so so Android installs it as an executable.
-          mkdir -p "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a"
-          cp src/aria2c "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a/libaria2c.so"
-          file "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a/libaria2c.so"
-
-      - name: Fetch CA bundle (aria2 needs it for HTTPS)
-        run: |
-          mkdir -p android/app/src/main/assets
-          curl -fsSL -o android/app/src/main/assets/cacert.pem https://curl.se/ca/cacert.pem
-
-      - name: Check the Gradle project
-        working-directory: android
-        run: gradle --no-daemon tasks --all > /dev/null
 
       - name: Build release APK
         working-directory: android

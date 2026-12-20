@@ -1,4 +1,4 @@
-// Intercepts Firefox downloads and hands them to aria2.
+// Intercepts Firefox downloads and hands them to Hilal Fetch on the phone.
 
 async function cookieHeader(url) {
   try {
@@ -9,12 +9,12 @@ async function cookieHeader(url) {
   }
 }
 
-async function sendToAria2(url, { referrer } = {}) {
-  const options = {};
+async function sendToApp(url, { referrer } = {}) {
   const cookie = await cookieHeader(url);
-  if (cookie) options.header = [`Cookie: ${cookie}`];
-  if (referrer) options.referer = referrer;
-  return rpc("addUri", [[url], options]);
+  return api("/api/add", {
+    method: "POST",
+    body: { url, referer: referrer || "", cookie },
+  });
 }
 
 browser.downloads.onCreated.addListener(async (item) => {
@@ -24,10 +24,10 @@ browser.downloads.onCreated.addListener(async (item) => {
   if (!/^https?:\/\//i.test(url)) return;
 
   try {
-    // Send first. If aria2 is unreachable, the Firefox download keeps going untouched.
-    await sendToAria2(url, { referrer: item.referrer || undefined });
+    // Send first. If the phone is unreachable, the Firefox download keeps going untouched.
+    await sendToApp(url, { referrer: item.referrer || undefined });
   } catch (err) {
-    console.warn("Hilal Fetch: could not reach aria2, leaving the download to Firefox.", err);
+    console.warn("Hilal Fetch: could not reach the phone, leaving the download to Firefox.", err);
     return;
   }
 
@@ -52,7 +52,7 @@ browser.contextMenus.onClicked.addListener(async (info) => {
   const url = info.linkUrl || info.srcUrl;
   if (!url) return;
   try {
-    await sendToAria2(url, { referrer: info.pageUrl });
+    await sendToApp(url, { referrer: info.pageUrl });
   } catch (err) {
     console.warn("Hilal Fetch: send failed", err);
   }
