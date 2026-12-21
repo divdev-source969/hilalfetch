@@ -1,5 +1,5 @@
-// Reroutes Firefox downloads through Hilal Fetch. Firefox's own Downloads panel shows the progress,
-// because Firefox downloads the file from the phone while the phone is still receiving it.
+// Takes Firefox downloads over. The phone downloads the file on its own connections; the extension
+// only watches progress and opens its download page. Firefox never downloads the file a second time.
 
 async function cookieHeader(url) {
   try {
@@ -10,27 +10,29 @@ async function cookieHeader(url) {
   }
 }
 
-// Sends the link to the phone, then asks Firefox to download the phone's relay URL.
-async function reroute(url, { referrer } = {}) {
-  const s = await getSettings();
+// Sends the link to the phone. Returns the phone's job details.
+async function sendToPhone(url, { referrer } = {}) {
   const cookie = await cookieHeader(url);
-  const job = await api("/api/add", {
+  return api("/api/add", {
     method: "POST",
     body: { url, referer: referrer || "", cookie },
   });
+}
 
-  const relay = `${s.serverUrl.replace(/\/+$/, "")}/api/stream/${job.id}?t=${encodeURIComponent(job.token)}`;
-  try {
-    return await browser.downloads.download({ url: relay, conflictAction: "uniquify" });
-  } catch (err) {
-    // Firefox could not open the relay, so stop the phone's copy too.
-    await api("/api/control", { method: "POST", body: { id: job.id, action: "remove" } }).catch(() => {});
-    throw err;
+// Opens the extension's download page, or focuses it if it is already open.
+async function showDownloadPage() {
+  const pageUrl = browser.runtime.getURL("dashboard.html");
+  const [existing] = await browser.tabs.query({ url: pageUrl });
+  if (existing) {
+    await browser.tabs.update(existing.id, { active: true });
+    await browser.windows.update(existing.windowId, { focused: true });
+  } else {
+    await browser.tabs.create({ url: pageUrl });
   }
 }
 
 browser.downloads.onCreated.addListener(async (item) => {
-  // Skip downloads this extension started itself (the relay), or the loop never ends.
+  // Ignore downloads this extension starts itself.
   if (item.byExtensionId) return;
   const s = await getSettings();
   if (!s.enabled) return;
@@ -38,19 +40,21 @@ browser.downloads.onCreated.addListener(async (item) => {
   if (!/^https?:\/\//i.test(url)) return;
 
   try {
-    await reroute(url, { referrer: item.referrer || undefined });
+    await sendToPhone(url, { referrer: item.referrer || undefined });
   } catch (err) {
-    // The phone is unreachable or the relay failed: leave the download to Firefox.
-    console.warn("Hilal Fetch: could not reroute, leaving the download to Firefox.", err);
+    // The phone is unreachable: leave the download to Firefox.
+    console.warn("Hilal Fetch: could not reach the phone, leaving the download to Firefox.", err);
     return;
   }
 
+  // Stop Firefox's copy, then hide its entry so the progress lives on the extension's page.
   try {
     await browser.downloads.cancel(item.id);
     await browser.downloads.erase({ id: item.id });
   } catch (err) {
-    console.warn("Hilal Fetch: could not remove the original Firefox entry.", err);
+    console.warn("Hilal Fetch: could not stop the Firefox copy.", err);
   }
+  await showDownloadPage().catch(() => {});
 });
 
 browser.runtime.onInstalled.addListener(() => {
@@ -66,12 +70,11 @@ browser.contextMenus.onClicked.addListener(async (info) => {
   const url = info.linkUrl || info.srcUrl;
   if (!url) return;
   try {
-    await reroute(url, { referrer: info.pageUrl });
+    await sendToPhone(url, { referrer: info.pageUrl });
+    await showDownloadPage();
   } catch (err) {
     console.warn("Hilal Fetch: send failed", err);
   }
 });
 
-browser.action.onClicked.addListener(() => {
-  browser.tabs.create({ url: browser.runtime.getURL("dashboard.html") });
-});
+browser.action.onClicked.addListener(() => showDownloadPage());

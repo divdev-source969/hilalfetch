@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Environment
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
@@ -123,54 +122,6 @@ object DownloadEngine {
         val job = find(id) ?: return null
         if (waitMs > 0) job.probed.await(waitMs, TimeUnit.MILLISECONDS)
         return Info(job.id, job.name, if (job.total > 0) job.total else -1L, job.token, job.state)
-    }
-
-    class Relay(val name: String, val total: Long, val input: InputStream)
-
-    /**
-     * A stream of the file as it grows. Bytes are sent in order; the stream waits for the next
-     * bytes when the download is still running and ends when it is done.
-     */
-    fun relay(id: Int, token: String): Relay? {
-        val job = find(id) ?: return null
-        if (job.token != token) return null
-        val input = object : InputStream() {
-            private var pos = 0L
-            private var raf: RandomAccessFile? = null
-
-            override fun read(): Int {
-                val one = ByteArray(1)
-                return if (read(one, 0, 1) <= 0) -1 else one[0].toInt() and 0xff
-            }
-
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                if (len == 0) return 0
-                while (true) {
-                    val avail = job.frontier()
-                    if (avail > pos) {
-                        val handle = raf ?: RandomAccessFile(job.file, "r").also { raf = it }
-                        handle.seek(pos)
-                        val n = handle.read(b, off, min(len.toLong(), avail - pos).toInt())
-                        if (n > 0) {
-                            pos += n
-                            return n
-                        }
-                    }
-                    when (job.state) {
-                        State.DONE -> if (job.frontier() <= pos) return -1
-                        State.FAILED, State.CANCELED -> throw IOException("Download stopped on the phone")
-                        else -> Unit
-                    }
-                    Thread.sleep(150)
-                }
-            }
-
-            override fun close() {
-                raf?.close()
-                raf = null
-            }
-        }
-        return Relay(job.name, if (job.total > 0) job.total else -1L, input)
     }
 
     private fun find(id: Int): Job? = synchronized(jobs) { jobs[id] }
