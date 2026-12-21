@@ -14,7 +14,7 @@ A download manager for Android that receives downloads from Firefox.
 
 ## How it works
 
-The phone downloads the file over up to 8 connections at once and resumes after pauses or failures. The extension then asks Firefox to download the file back from the phone, so the transfer shows in Firefox's Downloads panel. Progress there follows the phone's download.
+The phone downloads the file over 10 to 40 connections at once and resumes after pauses or failures. The extension then asks Firefox to download the file back from the phone, so the transfer shows in Firefox's Downloads panel. Progress there follows the phone's download.
 
 Firefox's progress follows the file in order. It can lag behind the phone's total speed, because the phone's connections finish their parts at different times.
 

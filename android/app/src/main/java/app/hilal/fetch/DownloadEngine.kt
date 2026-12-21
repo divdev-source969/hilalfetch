@@ -35,13 +35,14 @@ data class Item(
 )
 
 /**
- * Downloads files over several HTTP connections at once (byte ranges), resumes paused or failed
+ * Downloads files over 10 to 40 HTTP connections at once (byte ranges), resumes paused or failed
  * downloads, and can stream a download to a client while it is still arriving.
  * Servers without range support get one connection.
  */
 object DownloadEngine {
-    private const val MAX_CONNECTIONS = 8
-    private const val MIN_SEGMENT = 1L shl 20 // at least 1 MB per connection
+    private const val MIN_CONNECTIONS = 10
+    private const val MAX_CONNECTIONS = 40
+    private const val MIN_SEGMENT = 512L * 1024 // no part smaller than 512 KB
     private const val MAX_FAILURES = 5
 
     private val jobs = LinkedHashMap<Int, Job>()
@@ -215,7 +216,9 @@ object DownloadEngine {
 
     private fun plan(job: Job) {
         job.segments = if (job.ranged && job.total > 0) {
-            val n = max(1, min(MAX_CONNECTIONS.toLong(), job.total / MIN_SEGMENT).toInt())
+            // At least 10 connections, at most 40, never more parts than bytes.
+            val wanted = max(MIN_CONNECTIONS.toLong(), min(MAX_CONNECTIONS.toLong(), job.total / MIN_SEGMENT))
+            val n = min(wanted, job.total).toInt()
             val size = job.total / n
             (0 until n).map { i ->
                 val s = i * size
