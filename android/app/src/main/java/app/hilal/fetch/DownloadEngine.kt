@@ -5,9 +5,12 @@ import android.net.Uri
 import android.os.Environment
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -32,12 +35,13 @@ data class Item(
 )
 
 /**
- * Downloads files over several HTTP connections at once (byte ranges), and resumes paused or failed
- * downloads from where they stopped. Servers without range support get one connection.
+ * Downloads files over several HTTP connections at once (byte ranges), resumes paused or failed
+ * downloads, and can stream a download to a client while it is still arriving.
+ * Servers without range support get one connection.
  */
 object DownloadEngine {
     private const val MAX_CONNECTIONS = 8
-    private const val MIN_SEGMENT = 1L shl 20 // 1 MB per connection at least
+    private const val MIN_SEGMENT = 1L shl 20 // at least 1 MB per connection
     private const val MAX_FAILURES = 5
 
     private val jobs = LinkedHashMap<Int, Job>()
@@ -59,17 +63,14 @@ object DownloadEngine {
             .scheduleAtFixedRate({ publish() }, 0, 500, TimeUnit.MILLISECONDS)
     }
 
-    fun downloadsDir(ctx: Context): File {
-        init(ctx)
-        return dir
-    }
-
     fun add(ctx: Context, url: String, referer: String? = null, cookie: String? = null): Int {
         init(ctx)
         val id = nextId.getAndIncrement()
         val name = uniqueName(fileNameFrom(url))
+        val file = File(dir, name)
+        file.createNewFile()
         val job = Job(
-            id, url, name, File(dir, name),
+            id, url, name, file,
             referer?.takeIf { it.isNotBlank() },
             cookie?.takeIf { it.isNotBlank() },
         )
@@ -112,6 +113,65 @@ object DownloadEngine {
         publish()
     }
 
+    // ---- what the HTTP server needs ----
+
+    data class Info(val id: Int, val name: String, val total: Long, val token: String, val state: State)
+
+    /** Waits up to [waitMs] for the file size to be known, then returns the job's details. */
+    fun info(id: Int, waitMs: Long = 0): Info? {
+        val job = find(id) ?: return null
+        if (waitMs > 0) job.probed.await(waitMs, TimeUnit.MILLISECONDS)
+        return Info(job.id, job.name, if (job.total > 0) job.total else -1L, job.token, job.state)
+    }
+
+    class Relay(val name: String, val total: Long, val input: InputStream)
+
+    /**
+     * A stream of the file as it grows. Bytes are sent in order; the stream waits for the next
+     * bytes when the download is still running and ends when it is done.
+     */
+    fun relay(id: Int, token: String): Relay? {
+        val job = find(id) ?: return null
+        if (job.token != token) return null
+        val input = object : InputStream() {
+            private var pos = 0L
+            private var raf: RandomAccessFile? = null
+
+            override fun read(): Int {
+                val one = ByteArray(1)
+                return if (read(one, 0, 1) <= 0) -1 else one[0].toInt() and 0xff
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (len == 0) return 0
+                while (true) {
+                    val avail = job.frontier()
+                    if (avail > pos) {
+                        val handle = raf ?: RandomAccessFile(job.file, "r").also { raf = it }
+                        handle.seek(pos)
+                        val n = handle.read(b, off, min(len.toLong(), avail - pos).toInt())
+                        if (n > 0) {
+                            pos += n
+                            return n
+                        }
+                    }
+                    when (job.state) {
+                        State.DONE -> if (job.frontier() <= pos) return -1
+                        State.FAILED, State.CANCELED -> throw IOException("Download stopped on the phone")
+                        else -> Unit
+                    }
+                    Thread.sleep(150)
+                }
+            }
+
+            override fun close() {
+                raf?.close()
+                raf = null
+            }
+        }
+        return Relay(job.name, if (job.total > 0) job.total else -1L, input)
+    }
+
     private fun find(id: Int): Job? = synchronized(jobs) { jobs[id] }
 
     private fun publish() {
@@ -127,7 +187,8 @@ object DownloadEngine {
         } catch (e: Exception) {
             job.error = e.message ?: "Could not reach the server"
             job.state = State.FAILED
-            return
+        } finally {
+            job.probed.countDown()
         }
         if (job.state == State.RUNNING) launch(job)
     }
@@ -314,10 +375,25 @@ object DownloadEngine {
         @Volatile var ranged = false
         @Volatile var error = ""
         @Volatile var segments: List<Segment> = emptyList()
+        val token: String = UUID.randomUUID().toString().replace("-", "")
+        val probed = CountDownLatch(1)
         val started = AtomicBoolean(false)
         val active = AtomicInteger(0)
 
         fun done(): Long = segments.sumOf { it.pos.get() - it.start }
+
+        /** Bytes [0, frontier) are on disk in order, so they can be streamed. */
+        fun frontier(): Long {
+            val segs = segments
+            if (segs.isEmpty()) return 0L
+            for (seg in segs) {
+                val p = seg.pos.get()
+                if (seg.end >= 0 && p > seg.end) continue
+                if (seg.end < 0 && seg.finished) continue
+                return p
+            }
+            return if (total > 0) total else done()
+        }
 
         fun toItem(): Item {
             val d = done()

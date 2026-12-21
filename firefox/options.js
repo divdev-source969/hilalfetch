@@ -1,4 +1,4 @@
-const ids = ["serverUrl", "secret", "enabled", "keepInFirefoxList"];
+const ids = ["serverUrl", "secret", "enabled"];
 
 async function load() {
   const s = await getSettings();

@@ -3,7 +3,6 @@ const HF_DEFAULTS = {
   serverUrl: "http://192.168.1.10:6800",
   secret: "",
   enabled: true,
-  keepInFirefoxList: true,
 };
 
 async function getSettings() {
