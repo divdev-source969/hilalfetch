@@ -35,7 +35,7 @@ data class Item(
 
 /**
  * Downloads files over 10 to 40 HTTP connections at once (byte ranges), resumes paused or failed
- * downloads, and can stream a download to a client while it is still arriving.
+ * downloads.
  * Servers without range support get one connection.
  */
 object DownloadEngine {
@@ -335,19 +335,6 @@ object DownloadEngine {
         val active = AtomicInteger(0)
 
         fun done(): Long = segments.sumOf { it.pos.get() - it.start }
-
-        /** Bytes [0, frontier) are on disk in order, so they can be streamed. */
-        fun frontier(): Long {
-            val segs = segments
-            if (segs.isEmpty()) return 0L
-            for (seg in segs) {
-                val p = seg.pos.get()
-                if (seg.end >= 0 && p > seg.end) continue
-                if (seg.end < 0 && seg.finished) continue
-                return p
-            }
-            return if (total > 0) total else done()
-        }
 
         fun toItem(): Item {
             val d = done()
